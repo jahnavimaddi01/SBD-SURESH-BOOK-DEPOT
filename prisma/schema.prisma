@@ -1,0 +1,1025 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum BusinessUnit {
+  SBD
+  SBL
+  GODOWN
+}
+
+enum UserRole {
+  OWNER
+  PARTNER
+  SBD_STAFF
+}
+
+enum StockLocation {
+  GODOWN
+  SBD
+  SBL
+}
+
+enum BookStatus {
+  ACTIVE
+  INACTIVE
+  DISCONTINUED
+}
+
+enum CustomerType {
+  RETAIL
+  WHOLESALE
+}
+
+enum OrderChannel {
+  WALK_IN
+  PHONE
+  WEBSITE
+}
+
+enum OrderStatus {
+  DRAFT
+  PENDING_PAYMENT
+  CONFIRMED
+  PROCESSING
+  PARTIALLY_DISPATCHED
+  DISPATCHED
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  UPI
+  BANK_TRANSFER
+  CHEQUE
+  CARD
+}
+
+enum PaymentStatus {
+  PENDING
+  PARTIALLY_PAID
+  PAID
+  FAILED
+  REJECTED
+  REFUNDED
+}
+
+enum StockMovementType {
+  PURCHASE
+  TRANSFER
+  SALE
+  EXCHANGE
+  DAMAGE
+  LOSS
+  ADJUSTMENT
+}
+
+enum TransferStatus {
+  CREATED
+  IN_TRANSIT
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+enum PurchaseStatus {
+  DRAFT
+  RECEIVED
+  CANCELLED
+}
+
+enum PaymentArrangement {
+  IMMEDIATE_FULL
+  PARTIAL_ADVANCE
+  CREDIT_UDHAAR
+}
+
+enum PaymentVerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum CreditLedgerType {
+  CHARGE
+  PAYMENT
+  REVERSAL
+  ADJUSTMENT
+}
+
+enum CreditApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum DeliveryMethod {
+  INDIA_POST
+  APSRTC
+  SHOP_PICKUP
+}
+
+enum ParcelStatus {
+  PACKED
+  DISPATCHED
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  DELIVERY_FAILED
+  RETURNED
+  CANCELLED
+}
+
+enum CancellationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  COMPLETED
+}
+
+enum RefundSettlementStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+enum ExchangeStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum ExchangeReason {
+  WRONG_BOOK
+  WRONG_EDITION
+  SHOP_SIDE_ERROR
+  CUSTOMER_REQUEST
+  OTHER
+}
+
+enum ExchangeInspectionStatus {
+  ACCEPTED
+  PARTIALLY_ACCEPTED
+  REJECTED
+}
+
+enum ReservationStatus {
+  ACTIVE
+  PARTIALLY_CONSUMED
+  CONSUMED
+  RELEASED
+  EXPIRED
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  APPROVE
+  REJECT
+  VERIFY
+  SETTLE
+  CANCEL
+  DISPATCH
+  DELIVER
+  STOCK_ADJUSTMENT
+  LOGIN
+  LOGOUT
+  PERMISSION_CHANGE
+}
+
+enum AuditEntityType {
+  USER
+  BOOK
+  CUSTOMER
+  ORDER
+  PAYMENT
+  STOCK
+  STOCK_TRANSFER
+  PURCHASE
+  PARCEL
+  EXCHANGE
+  CANCELLATION
+  REFUND
+  CREDIT
+  SETTINGS
+}
+
+enum TaxTreatment {
+  INTRA_STATE
+  INTER_STATE
+  EXEMPT
+  NOT_APPLICABLE
+}
+
+// ==========================================
+// USERS
+// ==========================================
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  username     String   @unique
+  passwordHash String
+  role         UserRole
+  isActive     Boolean  @default(true)
+
+  canUseSbdPos                  Boolean @default(false)
+  canVerifySbdPayments          Boolean @default(false)
+  canManageSbdOrders            Boolean @default(false)
+  canDispatchSbdOrders          Boolean @default(false)
+  canManageSbdInventory         Boolean @default(false)
+  canExecuteApprovedSettlements Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  ordersCreated    SalesOrder[]          @relation("OrderCreatedBy")
+  verifiedPayments Payment[]             @relation("PaymentVerifiedBy")
+  creditRequests   CreditLimitApproval[] @relation("CreditRequestedBy")
+  creditDecisions  CreditLimitApproval[] @relation("CreditApprovedBy")
+  creditEntries    CreditLedgerEntry[]   @relation("CreditEntryCreatedBy")
+
+  cancellationRequests  OrderCancellation[] @relation("CancellationRequestedBy")
+  cancellationApprovals OrderCancellation[] @relation("CancellationApprovedBy")
+  settlementsExecuted   RefundSettlement[]  @relation("SettlementExecutedBy")
+
+  exchangeRequests    BookExchange[]       @relation("ExchangeRequestedBy")
+  exchangeApprovals   BookExchange[]       @relation("ExchangeApprovedBy")
+  exchangesCompleted  BookExchange[]       @relation("ExchangeCompletedBy")
+  exchangeInspections ExchangeInspection[] @relation("ExchangeInspectedBy")
+
+  auditLogs         AuditLog[]         @relation("AuditActor")
+  stockReservations StockReservation[] @relation("ReservationCreatedBy")
+
+  @@index([role, isActive])
+}
+
+// ==========================================
+// BOOKS AND PRICING
+// ==========================================
+
+model Book {
+  id         String  @id @default(cuid())
+  title      String
+  author     String?
+  publisher  String?
+  edition    String?
+  isbn       String? @unique
+  coverImage String?
+  category   String
+
+  hsnCode String?
+  gstRate Decimal? @db.Decimal(5, 2)
+
+  status    BookStatus @default(ACTIVE)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  stock                    Stock[]
+  transferItems            StockTransferItem[]
+  purchaseItems            PurchaseItem[]
+  orderItems               SalesOrderItem[]
+  replacementExchangeItems ExchangeItem[]       @relation("ExchangeReplacementBook")
+  prices                   BookPrice[]
+  wholesalePriceTiers      WholesalePriceTier[]
+
+  @@index([title])
+  @@index([author])
+  @@index([category, status])
+}
+
+model BookPrice {
+  id            String       @id @default(cuid())
+  bookId        String
+  businessUnit  BusinessUnit
+  sellingPrice  Decimal      @db.Decimal(12, 2)
+  effectiveFrom DateTime     @default(now())
+  effectiveTo   DateTime?
+  isActive      Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  book Book @relation(fields: [bookId], references: [id])
+
+  @@index([bookId, businessUnit, isActive])
+  @@index([effectiveFrom, effectiveTo])
+}
+
+model WholesalePriceTier {
+  id            String    @id @default(cuid())
+  bookId        String
+  minimumQty    Int
+  maximumQty    Int?
+  unitPrice     Decimal   @db.Decimal(12, 2)
+  effectiveFrom DateTime  @default(now())
+  effectiveTo   DateTime?
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  book Book @relation(fields: [bookId], references: [id])
+
+  @@index([bookId, isActive])
+  @@index([effectiveFrom, effectiveTo])
+}
+
+// ==========================================
+// STOCK
+// ==========================================
+
+model Stock {
+  id                       String        @id @default(cuid())
+  bookId                   String
+  location                 StockLocation
+  quantity                 Int           @default(0)
+  reservedQty              Int           @default(0)
+  packedPendingDispatchQty Int           @default(0)
+  updatedAt                DateTime      @updatedAt
+
+  book             Book                   @relation(fields: [bookId], references: [id])
+  reservationItems StockReservationItem[]
+
+  @@unique([bookId, location])
+  @@index([location])
+}
+
+// ==========================================
+// CUSTOMERS AND SUPPLIERS
+// ==========================================
+
+model Customer {
+  id           String       @id @default(cuid())
+  name         String
+  phone        String?
+  email        String?
+  type         CustomerType @default(RETAIL)
+  businessUnit BusinessUnit
+
+  billingAddress String? @db.Text
+  stateCode      String?
+  gstin          String?
+
+  creditLimit Decimal  @default(0) @db.Decimal(12, 2)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  orders        SalesOrder[]
+  payments      Payment[]
+  creditEntries CreditLedgerEntry[]
+
+  @@index([phone])
+  @@index([businessUnit, type])
+  @@index([gstin])
+}
+
+model Supplier {
+  id        String   @id @default(cuid())
+  name      String
+  phone     String?
+  email     String?
+  address   String?  @db.Text
+  gstin     String?
+  stateCode String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  purchases Purchase[]
+
+  @@index([name])
+  @@index([gstin])
+}
+
+// ==========================================
+// BUSINESS GST REGISTRATION
+// ==========================================
+
+model BusinessTaxProfile {
+  id           String       @id @default(cuid())
+  businessUnit BusinessUnit @unique
+
+  legalName       String
+  tradeName       String?
+  gstin           String?
+  stateCode       String
+  stateName       String
+  address         String  @db.Text
+  isGstRegistered Boolean @default(false)
+  isActive        Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([gstin])
+}
+
+// ==========================================
+// STOCK TRANSFERS
+// ==========================================
+
+model StockTransfer {
+  id             String         @id @default(cuid())
+  transferNumber String         @unique
+  source         StockLocation
+  destination    StockLocation
+  status         TransferStatus @default(CREATED)
+  createdById    String
+  notes          String?        @db.Text
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  items    StockTransferItem[]
+  receipts StockTransferReceipt[]
+
+  @@index([source, destination, status])
+  @@index([createdById, createdAt])
+}
+
+model StockTransferItem {
+  id          String @id @default(cuid())
+  transferId  String
+  bookId      String
+  sentQty     Int
+  receivedQty Int    @default(0)
+
+  transfer     StockTransfer              @relation(fields: [transferId], references: [id])
+  book         Book                       @relation(fields: [bookId], references: [id])
+  receiptItems StockTransferReceiptItem[]
+
+  @@unique([transferId, bookId])
+  @@index([bookId])
+}
+
+model StockTransferReceipt {
+  id           String   @id @default(cuid())
+  transferId   String
+  receivedById String
+  notes        String?  @db.Text
+  receivedAt   DateTime @default(now())
+
+  transfer StockTransfer              @relation(fields: [transferId], references: [id])
+  items    StockTransferReceiptItem[]
+
+  @@index([transferId, receivedAt])
+}
+
+model StockTransferReceiptItem {
+  id             String @id @default(cuid())
+  receiptId      String
+  transferItemId String
+  receivedQty    Int
+  discrepancyQty Int    @default(0)
+
+  receipt      StockTransferReceipt @relation(fields: [receiptId], references: [id])
+  transferItem StockTransferItem    @relation(fields: [transferItemId], references: [id])
+
+  @@index([transferItemId])
+}
+
+// ==========================================
+// PURCHASES
+// ==========================================
+
+model Purchase {
+  id             String         @id @default(cuid())
+  purchaseNumber String         @unique
+  supplierId     String
+  status         PurchaseStatus @default(DRAFT)
+  invoiceNumber  String?
+  invoiceDate    DateTime?
+  receivedAt     DateTime?
+  createdById    String
+  notes          String?        @db.Text
+  createdAt      DateTime       @default(now())
+
+  supplier Supplier       @relation(fields: [supplierId], references: [id])
+  items    PurchaseItem[]
+
+  @@index([supplierId, createdAt])
+  @@index([status, receivedAt])
+}
+
+model PurchaseItem {
+  id         String   @id @default(cuid())
+  purchaseId String
+  bookId     String
+  quantity   Int
+  unitCost   Decimal  @db.Decimal(12, 2)
+  taxRate    Decimal? @db.Decimal(5, 2)
+  hsnCode    String?
+
+  purchase Purchase @relation(fields: [purchaseId], references: [id])
+  book     Book     @relation(fields: [bookId], references: [id])
+
+  @@index([bookId])
+}
+
+// ==========================================
+// STOCK MOVEMENT LEDGER
+// ==========================================
+
+model StockMovement {
+  id            String            @id @default(cuid())
+  bookId        String
+  movementType  StockMovementType
+  source        StockLocation?
+  destination   StockLocation?
+  quantity      Int
+  referenceType String?
+  referenceId   String?
+  reason        String?
+  performedById String
+  createdAt     DateTime          @default(now())
+
+  @@index([bookId, createdAt])
+  @@index([source, destination])
+  @@index([referenceType, referenceId])
+}
+
+// ==========================================
+// SALES ORDERS AND TAX SNAPSHOTS
+// ==========================================
+
+model SalesOrder {
+  id                 String              @id @default(cuid())
+  orderNumber        String              @unique
+  invoiceNumber      String?             @unique
+  financialYear      String
+  businessUnit       BusinessUnit
+  channel            OrderChannel
+  status             OrderStatus         @default(DRAFT)
+  paymentArrangement PaymentArrangement?
+  paymentStatus      PaymentStatus       @default(PENDING)
+
+  customerId  String?
+  createdById String
+
+  customerName    String?
+  customerPhone   String?
+  customerEmail   String?
+  deliveryAddress String? @db.Text
+
+  subtotal       Decimal @db.Decimal(12, 2)
+  discountAmount Decimal @default(0) @db.Decimal(12, 2)
+  taxableAmount  Decimal @default(0) @db.Decimal(12, 2)
+  taxAmount      Decimal @default(0) @db.Decimal(12, 2)
+  totalAmount    Decimal @db.Decimal(12, 2)
+
+  sellerLegalNameSnapshot String?
+  sellerTradeNameSnapshot String?
+  sellerGstinSnapshot     String?
+  sellerAddressSnapshot   String? @db.Text
+  sellerStateCodeSnapshot String?
+
+  customerGstinSnapshot     String?
+  customerStateCodeSnapshot String?
+  placeOfSupplyStateCode    String?
+  taxTreatment              TaxTreatment?
+
+  cgstTotal Decimal @default(0) @db.Decimal(12, 2)
+  sgstTotal Decimal @default(0) @db.Decimal(12, 2)
+  igstTotal Decimal @default(0) @db.Decimal(12, 2)
+
+  notes       String?   @db.Text
+  confirmedAt DateTime?
+  cancelledAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  customer           Customer?            @relation(fields: [customerId], references: [id])
+  createdBy          User                 @relation("OrderCreatedBy", fields: [createdById], references: [id])
+  items              SalesOrderItem[]
+  payments           Payment[]
+  creditEntries      CreditLedgerEntry[]
+  creditApproval     CreditLimitApproval?
+  paymentAllocations PaymentAllocation[]
+  parcels            OrderParcel[]
+  cancellation       OrderCancellation?
+  exchanges          BookExchange[]
+  stockReservation   StockReservation?
+
+  @@index([businessUnit, status, createdAt])
+  @@index([customerId, createdAt])
+  @@index([financialYear, businessUnit])
+  @@index([channel, createdAt])
+}
+
+model SalesOrderItem {
+  id      String @id @default(cuid())
+  orderId String
+  bookId  String
+
+  bookTitle String
+  author    String?
+  publisher String?
+  edition   String?
+  isbn      String?
+
+  quantity       Int
+  unitPrice      Decimal @db.Decimal(12, 2)
+  discountAmount Decimal @default(0) @db.Decimal(12, 2)
+  taxableAmount  Decimal @default(0) @db.Decimal(12, 2)
+
+  hsnCodeSnapshot String?
+  gstRate         Decimal? @db.Decimal(5, 2)
+  cgstRate        Decimal? @db.Decimal(5, 2)
+  sgstRate        Decimal? @db.Decimal(5, 2)
+  igstRate        Decimal? @db.Decimal(5, 2)
+
+  cgstAmount  Decimal @default(0) @db.Decimal(12, 2)
+  sgstAmount  Decimal @default(0) @db.Decimal(12, 2)
+  igstAmount  Decimal @default(0) @db.Decimal(12, 2)
+  totalAmount Decimal @db.Decimal(12, 2)
+
+  order            SalesOrder             @relation(fields: [orderId], references: [id])
+  book             Book                   @relation(fields: [bookId], references: [id])
+  parcelItems      OrderParcelItem[]
+  exchangeItems    ExchangeItem[]         @relation("OriginalOrderItem")
+  reservationItems StockReservationItem[]
+
+  @@index([orderId])
+  @@index([bookId])
+}
+
+// ==========================================
+// STOCK RESERVATIONS
+// ==========================================
+
+model StockReservation {
+  id          String            @id @default(cuid())
+  orderId     String            @unique
+  createdById String
+  status      ReservationStatus @default(ACTIVE)
+
+  reservedAt    DateTime  @default(now())
+  expiresAt     DateTime?
+  consumedAt    DateTime?
+  releasedAt    DateTime?
+  releaseReason String?   @db.Text
+
+  order     SalesOrder             @relation(fields: [orderId], references: [id])
+  createdBy User                   @relation("ReservationCreatedBy", fields: [createdById], references: [id])
+  items     StockReservationItem[]
+
+  @@index([status, expiresAt])
+  @@index([createdById, reservedAt])
+}
+
+model StockReservationItem {
+  id                 String @id @default(cuid())
+  reservationId      String
+  stockId            String
+  orderItemId        String
+  reservedQuantity   Int
+  packedQuantity     Int    @default(0)
+  dispatchedQuantity Int    @default(0)
+  fulfilledQuantity  Int    @default(0)
+  releasedQuantity   Int    @default(0)
+
+  reservation StockReservation @relation(fields: [reservationId], references: [id])
+  stock       Stock            @relation(fields: [stockId], references: [id])
+  orderItem   SalesOrderItem   @relation(fields: [orderItemId], references: [id])
+
+  @@unique([reservationId, orderItemId])
+  @@index([stockId])
+}
+
+// ==========================================
+// PAYMENTS
+// ==========================================
+
+model Payment {
+  id                 String                    @id @default(cuid())
+  idempotencyKey     String                    @unique
+  businessUnit       BusinessUnit
+  orderId            String?
+  customerId         String?
+  exchangeId         String?
+  method             PaymentMethod
+  amount             Decimal                   @db.Decimal(12, 2)
+  unallocatedAmount  Decimal                   @default(0) @db.Decimal(12, 2)
+  verificationStatus PaymentVerificationStatus @default(PENDING)
+
+  transactionReference String?
+  chequeNumber         String?
+  chequeDate           DateTime?
+  chequeClearedAt      DateTime?
+  chequeBouncedAt      DateTime?
+
+  verifiedById String?
+  verifiedAt   DateTime?
+  notes        String?   @db.Text
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  order         SalesOrder?           @relation(fields: [orderId], references: [id])
+  customer      Customer?             @relation(fields: [customerId], references: [id])
+  exchange      BookExchange?         @relation(fields: [exchangeId], references: [id])
+  verifiedBy    User?                 @relation("PaymentVerifiedBy", fields: [verifiedById], references: [id])
+  upiReference  VerifiedUpiReference?
+  allocations   PaymentAllocation[]
+  creditEntries CreditLedgerEntry[]
+
+  @@index([businessUnit, verificationStatus, createdAt])
+  @@index([orderId, createdAt])
+  @@index([customerId, createdAt])
+  @@index([method, chequeClearedAt])
+  @@index([exchangeId])
+}
+
+model VerifiedUpiReference {
+  id           String   @id @default(cuid())
+  paymentId    String   @unique
+  utr          String   @unique
+  verifiedById String
+  verifiedAt   DateTime @default(now())
+
+  payment Payment @relation(fields: [paymentId], references: [id])
+
+  @@index([verifiedById, verifiedAt])
+}
+
+model PaymentAllocation {
+  id        String   @id @default(cuid())
+  paymentId String
+  orderId   String
+  amount    Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now())
+
+  payment Payment    @relation(fields: [paymentId], references: [id])
+  order   SalesOrder @relation(fields: [orderId], references: [id])
+
+  @@unique([paymentId, orderId])
+  @@index([orderId, createdAt])
+}
+
+// ==========================================
+// WHOLESALE CREDIT LEDGER
+// ==========================================
+
+model CreditLedgerEntry {
+  id          String           @id @default(cuid())
+  customerId  String
+  orderId     String?
+  paymentId   String?
+  createdById String
+  entryType   CreditLedgerType
+  amount      Decimal          @db.Decimal(12, 2)
+  description String?          @db.Text
+  createdAt   DateTime         @default(now())
+
+  customer  Customer    @relation(fields: [customerId], references: [id])
+  order     SalesOrder? @relation(fields: [orderId], references: [id])
+  payment   Payment?    @relation(fields: [paymentId], references: [id])
+  createdBy User        @relation("CreditEntryCreatedBy", fields: [createdById], references: [id])
+
+  @@index([customerId, createdAt])
+  @@index([orderId])
+  @@index([paymentId])
+}
+
+model CreditLimitApproval {
+  id              String               @id @default(cuid())
+  orderId         String               @unique
+  requestedById   String
+  approvedById    String?
+  requestedAmount Decimal              @db.Decimal(12, 2)
+  status          CreditApprovalStatus @default(PENDING)
+  requestReason   String?              @db.Text
+  decisionReason  String?              @db.Text
+  requestedAt     DateTime             @default(now())
+  decidedAt       DateTime?
+
+  order       SalesOrder @relation(fields: [orderId], references: [id])
+  requestedBy User       @relation("CreditRequestedBy", fields: [requestedById], references: [id])
+  approvedBy  User?      @relation("CreditApprovedBy", fields: [approvedById], references: [id])
+
+  @@index([status, requestedAt])
+}
+
+// ==========================================
+// PARCELS AND DELIVERY
+// ==========================================
+
+model OrderParcel {
+  id             String         @id @default(cuid())
+  orderId        String
+  parcelNumber   Int
+  deliveryMethod DeliveryMethod
+  status         ParcelStatus   @default(PACKED)
+
+  carrierName    String?
+  trackingNumber String?
+  trackingCode   String  @unique
+
+  packedById     String
+  dispatchedById String?
+  deliveredById  String?
+
+  packedAt          DateTime  @default(now())
+  dispatchedAt      DateTime?
+  estimatedDelivery DateTime?
+  deliveredAt       DateTime?
+  deliveryNotes     String?   @db.Text
+  failureReason     String?   @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  order SalesOrder        @relation(fields: [orderId], references: [id])
+  items OrderParcelItem[]
+
+  @@unique([orderId, parcelNumber])
+  @@index([orderId, status])
+  @@index([trackingNumber])
+  @@index([status, dispatchedAt])
+}
+
+model OrderParcelItem {
+  id          String @id @default(cuid())
+  parcelId    String
+  orderItemId String
+  quantity    Int
+
+  parcel    OrderParcel    @relation(fields: [parcelId], references: [id])
+  orderItem SalesOrderItem @relation(fields: [orderItemId], references: [id])
+
+  @@unique([parcelId, orderItemId])
+  @@index([orderItemId])
+}
+
+// ==========================================
+// CANCELLATION AND REFUNDS
+// ==========================================
+
+model OrderCancellation {
+  id            String             @id @default(cuid())
+  orderId       String             @unique
+  requestedById String
+  approvedById  String?
+  status        CancellationStatus @default(PENDING)
+
+  reason          String   @db.Text
+  requestedAmount Decimal  @default(0) @db.Decimal(12, 2)
+  approvedAmount  Decimal? @db.Decimal(12, 2)
+
+  requestedAt DateTime  @default(now())
+  approvedAt  DateTime?
+  rejectedAt  DateTime?
+  completedAt DateTime?
+
+  order       SalesOrder @relation(fields: [orderId], references: [id])
+  requestedBy User       @relation("CancellationRequestedBy", fields: [requestedById], references: [id])
+  approvedBy  User?      @relation("CancellationApprovedBy", fields: [approvedById], references: [id])
+
+  settlements RefundSettlement[]
+
+  @@index([status, requestedAt])
+  @@index([requestedById, requestedAt])
+}
+
+model RefundSettlement {
+  id             String @id @default(cuid())
+  cancellationId String
+  idempotencyKey String @unique
+
+  amount    Decimal                @db.Decimal(12, 2)
+  method    PaymentMethod
+  reference String?
+  status    RefundSettlementStatus @default(PENDING)
+
+  executedById  String?
+  executedAt    DateTime?
+  failureReason String?   @db.Text
+  createdAt     DateTime  @default(now())
+
+  cancellation OrderCancellation @relation(fields: [cancellationId], references: [id])
+  executedBy   User?             @relation("SettlementExecutedBy", fields: [executedById], references: [id])
+
+  @@index([cancellationId, status])
+  @@index([executedById, executedAt])
+}
+
+// ==========================================
+// SBD EXCHANGES
+// ==========================================
+
+model BookExchange {
+  id             String @id @default(cuid())
+  idempotencyKey String @unique
+
+  orderId       String
+  requestedById String
+  approvedById  String?
+  completedById String?
+
+  businessUnit  BusinessUnit   @default(SBD)
+  status        ExchangeStatus @default(REQUESTED)
+  reason        ExchangeReason
+  reasonDetails String?        @db.Text
+
+  totalDifference Decimal @default(0) @db.Decimal(12, 2)
+  additionalDue   Decimal @default(0) @db.Decimal(12, 2)
+
+  requestedAt DateTime  @default(now())
+  approvedAt  DateTime?
+  completedAt DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  order       SalesOrder @relation(fields: [orderId], references: [id])
+  requestedBy User       @relation("ExchangeRequestedBy", fields: [requestedById], references: [id])
+  approvedBy  User?      @relation("ExchangeApprovedBy", fields: [approvedById], references: [id])
+  completedBy User?      @relation("ExchangeCompletedBy", fields: [completedById], references: [id])
+
+  items    ExchangeItem[]
+  payments Payment[]
+
+  @@index([orderId, status])
+  @@index([businessUnit, status, requestedAt])
+}
+
+model ExchangeItem {
+  id                  String @id @default(cuid())
+  exchangeId          String
+  originalOrderItemId String
+  replacementBookId   String
+
+  returnedQty    Int
+  replacementQty Int
+
+  originalUnitPrice Decimal @db.Decimal(12, 2)
+  replacementPrice  Decimal @db.Decimal(12, 2)
+
+  createdAt DateTime @default(now())
+
+  exchange          BookExchange   @relation(fields: [exchangeId], references: [id])
+  originalOrderItem SalesOrderItem @relation("OriginalOrderItem", fields: [originalOrderItemId], references: [id])
+  replacementBook   Book           @relation("ExchangeReplacementBook", fields: [replacementBookId], references: [id])
+
+  inspections ExchangeInspection[]
+
+  @@index([exchangeId])
+  @@index([originalOrderItemId])
+  @@index([replacementBookId])
+}
+
+model ExchangeInspection {
+  id             String @id @default(cuid())
+  exchangeItemId String
+  inspectedById  String
+
+  acceptedQty    Int                      @default(0)
+  rejectedQty    Int                      @default(0)
+  status         ExchangeInspectionStatus
+  conditionNotes String?                  @db.Text
+  inspectedAt    DateTime                 @default(now())
+
+  exchangeItem ExchangeItem @relation(fields: [exchangeItemId], references: [id])
+  inspectedBy  User         @relation("ExchangeInspectedBy", fields: [inspectedById], references: [id])
+
+  @@index([exchangeItemId, inspectedAt])
+  @@index([inspectedById, inspectedAt])
+}
+
+// ==========================================
+// AUDIT LOGS
+// ==========================================
+
+model AuditLog {
+  id        String    @id @default(cuid())
+  actorId   String?
+  actorName String
+  actorRole UserRole?
+
+  businessUnit BusinessUnit?
+  action       AuditAction
+  entityType   AuditEntityType
+  entityId     String
+
+  description String? @db.Text
+  beforeData  Json?
+  afterData   Json?
+
+  ipAddress String?
+  userAgent String?
+
+  createdAt DateTime @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id])
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId, createdAt])
+  @@index([businessUnit, createdAt])
+  @@index([action, createdAt])
+}
