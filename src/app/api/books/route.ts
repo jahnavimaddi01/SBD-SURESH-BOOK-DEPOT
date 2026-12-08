@@ -1,55 +1,110 @@
 
 import { NextResponse } from "next/server";
-import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/session";
 
-// GET: View stock transfer history
+type BusinessUnit = "SBD" | "SBL";
+
+function isBlank(value: unknown): boolean {
+  return (
+    value === null ||
+    value === undefined ||
+    String(value).trim() === ""
+  );
+}
+
+function validPrice(value: unknown): boolean {
+  if (isBlank(value)) return false;
+
+  const price = Number(value);
+
+  return (
+    Number.isFinite(price) &&
+    price > 0 &&
+    price <= 100000000
+  );
+}
+
 export async function GET() {
   try {
     const user = await getSession();
 
     if (!user) {
       return NextResponse.json(
-        { message: "Please log in." },
+        { message: "Unauthorized" },
         { status: 401 }
       );
     }
 
-    if (user.role === "SBD_STAFF") {
+    if (
+      user.role === "SBD_STAFF" &&
+      !user.canManageSbdInventory
+    ) {
       return NextResponse.json(
-        { message: "You cannot access stock transfers." },
+        { message: "Access denied" },
         { status: 403 }
       );
     }
 
-    const where =
-      user.role === "PARTNER"
-        ? { source: "SBL" as const }
-        : {};
+    const businessUnits: BusinessUnit[] =
+      user.role === "OWNER"
+        ? ["SBD", "SBL"]
+        : user.role === "PARTNER"
+          ? ["SBL"]
+          : ["SBD"];
 
-    const transfers = await prisma.stockTransfer.findMany({
-      where,
-      orderBy: {
-        createdAt: "desc",
+    const books = await prisma.book.findMany({
+      where: {
+        status: "ACTIVE",
+        businessUnit: {
+          in: businessUnits,
+        },
       },
-      include: {
-        items: {
-          include: {
-            book: {
-              select: {
-                id: true,
-                title: true,
-              },
+      orderBy: {
+        title: "asc",
+      },
+      select: {
+        id: true,
+        title: true,
+        author: true,
+        publisher: true,
+        edition: true,
+        isbn: true,
+        coverImage: true,
+        category: true,
+        businessUnit: true,
+        mrp: true,
+        discountPercentage: true,
+        hsnCode: true,
+        gstRate: true,
+        status: true,
+        stock: {
+          where: {
+            location: {
+              in: businessUnits,
             },
           },
+          select: {
+            location: true,
+            quantity: true,
+            reservedQty: true,
+            packedPendingDispatchQty: true,
+          },
         },
-        receipts: {
-          include: {
-            items: true,
+        prices: {
+          where: {
+            businessUnit: {
+              in: businessUnits,
+            },
+            isActive: true,
+          },
+          select: {
+            businessUnit: true,
+            sellingPrice: true,
+            effectiveFrom: true,
           },
           orderBy: {
-            receivedAt: "desc",
+            effectiveFrom: "desc",
           },
         },
       },
@@ -57,246 +112,268 @@ export async function GET() {
 
     return NextResponse.json({
       success: true,
-      transfers,
+      books: books.map((book) => ({
+        ...book,
+        mrp:
+          book.mrp === null
+            ? null
+            : Number(book.mrp),
+        discountPercentage:
+          book.discountPercentage === null
+            ? null
+            : Number(book.discountPercentage),
+        gstRate:
+          book.gstRate === null
+            ? null
+            : Number(book.gstRate),
+        prices: book.prices.map((price) => ({
+          ...price,
+          sellingPrice: Number(price.sellingPrice),
+        })),
+      })),
     });
   } catch (error) {
-    console.error("Transfer history error:", error);
+    console.error("Books fetch error:", error);
 
     return NextResponse.json(
-      { message: "Unable to load transfer history." },
+      { message: "Unable to load books." },
       { status: 500 }
     );
   }
 }
 
-// POST: Create an occasional SBL to SBD stock transfer
 export async function POST(request: Request) {
   try {
     const user = await getSession();
 
     if (!user) {
       return NextResponse.json(
-        { message: "Please log in." },
+        { message: "Unauthorized" },
         { status: 401 }
       );
     }
 
     if (user.role === "SBD_STAFF") {
       return NextResponse.json(
-        {
-          message:
-            "Only the owner or SBL partner can create stock transfers.",
-        },
+        { message: "You do not have permission to add books." },
         { status: 403 }
       );
     }
 
     const body = await request.json();
 
-    const source = body.source;
-    const destination = body.destination;
+    const businessUnit = body.businessUnit as BusinessUnit;
 
-    const notes =
-      typeof body.notes === "string"
-        ? body.notes.trim()
+    if (
+      businessUnit !== "SBD" &&
+      businessUnit !== "SBL"
+    ) {
+      return NextResponse.json(
+        { message: "Select a valid business catalogue." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      user.role === "PARTNER" &&
+      businessUnit !== "SBL"
+    ) {
+      return NextResponse.json(
+        { message: "You can only add SBL books." },
+        { status: 403 }
+      );
+    }
+
+    const title =
+      typeof body.title === "string"
+        ? body.title.trim()
         : "";
 
-    if (source !== "SBL" || destination !== "SBD") {
+    const author =
+      typeof body.author === "string"
+        ? body.author.trim()
+        : "";
+
+    const publisher =
+      typeof body.publisher === "string"
+        ? body.publisher.trim()
+        : "";
+
+    const edition =
+      typeof body.edition === "string"
+        ? body.edition.trim()
+        : "";
+
+    const isbn =
+      typeof body.isbn === "string"
+        ? body.isbn.trim()
+        : "";
+
+    const category =
+      typeof body.category === "string"
+        ? body.category.trim()
+        : "";
+
+    const coverImage =
+      typeof body.coverImage === "string" &&
+      body.coverImage.trim()
+        ? body.coverImage.trim()
+        : null;
+
+    if (!title || !category) {
       return NextResponse.json(
-        {
-          message:
-            "Stock transfers are allowed only from SBL to SBD.",
-        },
+        { message: "Book title and category are required." },
         { status: 400 }
       );
     }
 
-    if (!Array.isArray(body.items) || body.items.length === 0) {
+    if (title.length > 300 || category.length > 100) {
       return NextResponse.json(
-        { message: "Add at least one book to the transfer." },
+        { message: "Book title or category is too long." },
         { status: 400 }
       );
     }
 
-    if (body.items.length > 100) {
+    if (isbn.length > 50) {
       return NextResponse.json(
-        { message: "A transfer can contain at most 100 book entries." },
+        { message: "ISBN is too long." },
         { status: 400 }
       );
     }
 
-    const quantities = new Map<string, number>();
+    if (coverImage && coverImage.length > 10000000) {
+      return NextResponse.json(
+        { message: "Cover image is too large." },
+        { status: 400 }
+      );
+    }
 
-    for (const item of body.items) {
-      const bookId =
-        typeof item.bookId === "string"
-          ? item.bookId.trim()
-          : "";
+    let mrp: string | null = null;
+    let discountPercentage: string | null = null;
+    let sellingPrice: string;
 
-      const quantity = Number(item.quantity);
+    if (businessUnit === "SBD") {
+      if (!validPrice(body.mrp)) {
+        return NextResponse.json(
+          { message: "Enter a valid printed MRP." },
+          { status: 400 }
+        );
+      }
+
+      if (isBlank(body.discountPercentage)) {
+        return NextResponse.json(
+          { message: "Enter the discount percentage." },
+          { status: 400 }
+        );
+      }
+
+      const mrpValue = Number(body.mrp);
+      const discountValue = Number(body.discountPercentage);
 
       if (
-        !bookId ||
-        !Number.isSafeInteger(quantity) ||
-        quantity <= 0 ||
-        quantity > 100000
+        !Number.isFinite(discountValue) ||
+        discountValue < 0 ||
+        discountValue > 100
       ) {
         return NextResponse.json(
-          {
-            message:
-              "Every book must have a valid ID and positive quantity.",
-          },
+          { message: "Discount must be between 0 and 100." },
           { status: 400 }
         );
       }
 
-      const total = (quantities.get(bookId) || 0) + quantity;
+      const calculatedPrice =
+        Math.round(
+          (mrpValue * (1 - discountValue / 100) + Number.EPSILON) *
+            100
+        ) / 100;
 
-      if (!Number.isSafeInteger(total) || total > 100000) {
+      if (calculatedPrice <= 0) {
         return NextResponse.json(
-          { message: "Invalid total quantity for a book." },
+          { message: "Calculated selling price must be greater than zero." },
           { status: 400 }
         );
       }
 
-      quantities.set(bookId, total);
+      mrp = mrpValue.toFixed(2);
+      discountPercentage = discountValue.toFixed(2);
+      sellingPrice = calculatedPrice.toFixed(2);
+    } else {
+      if (!validPrice(body.sblWholesalePrice)) {
+        return NextResponse.json(
+          { message: "Enter a valid SBL wholesale price." },
+          { status: 400 }
+        );
+      }
+
+      sellingPrice = Number(body.sblWholesalePrice).toFixed(2);
     }
 
-    const transfer = await prisma.$transaction(
-      async (tx) => {
-        const transferItems: Array<{
-          bookId: string;
-          sentQty: number;
-        }> = [];
+    const result = await prisma.$transaction(async (tx) => {
+      const book = await tx.book.create({
+        data: {
+          title,
+          author: author || null,
+          publisher: publisher || null,
+          edition: edition || null,
+          isbn: isbn || null,
+          coverImage,
+          category,
+          businessUnit,
+          mrp: mrp === null ? null : mrp,
+          discountPercentage:
+            discountPercentage === null
+              ? null
+              : discountPercentage,
+        },
+      });
 
-        for (const [bookId, quantity] of quantities.entries()) {
-          const book = await tx.book.findUnique({
-            where: { id: bookId },
-            select: {
-              id: true,
-              status: true,
-            },
-          });
+      await tx.bookPrice.create({
+        data: {
+          bookId: book.id,
+          businessUnit,
+          sellingPrice,
+        },
+      });
 
-          if (!book || book.status !== "ACTIVE") {
-            throw new Error(
-              "One or more selected books are unavailable."
-            );
-          }
+      await tx.stock.create({
+        data: {
+          bookId: book.id,
+          location: businessUnit,
+          quantity: 0,
+        },
+      });
 
-          const stock = await tx.stock.findUnique({
-            where: {
-              bookId_location: {
-                bookId,
-                location: "SBL",
-              },
-            },
-          });
-
-          if (!stock) {
-            throw new Error(
-              "This book has no stock recorded in SBL."
-            );
-          }
-
-          const available =
-            stock.quantity -
-            stock.reservedQty -
-            stock.packedPendingDispatchQty;
-
-          if (available < quantity) {
-            throw new Error(
-              `Insufficient SBL stock for this book. Available: ${Math.max(
-                available,
-                0
-              )}. Requested: ${quantity}.`
-            );
-          }
-
-          await tx.stock.update({
-            where: {
-              bookId_location: {
-                bookId,
-                location: "SBL",
-              },
-            },
-            data: {
-              quantity: {
-                decrement: quantity,
-              },
-            },
-          });
-
-          transferItems.push({
-            bookId,
-            sentQty: quantity,
-          });
-        }
-
-        const transferNumber =
-          `TRF-${new Date()
-            .toISOString()
-            .slice(0, 10)
-            .replace(/-/g, "")}-${randomUUID()
-            .slice(0, 8)
-            .toUpperCase()}`;
-
-        const createdTransfer = await tx.stockTransfer.create({
-          data: {
-            transferNumber,
-            source: "SBL",
-            destination: "SBD",
-            status: "IN_TRANSIT",
-            createdById: user.id,
-            notes,
-            items: {
-              create: transferItems,
-            },
-          },
-          include: {
-            items: true,
-          },
-        });
-
-        for (const item of transferItems) {
-          await tx.stockMovement.create({
-            data: {
-              bookId: item.bookId,
-              movementType: "TRANSFER",
-              source: "SBL",
-              destination: "SBD",
-              quantity: item.sentQty,
-              referenceType: "STOCK_TRANSFER",
-              referenceId: createdTransfer.id,
-              reason: `Transfer ${transferNumber}`,
-              performedById: user.id,
-            },
-          });
-        }
-
-        return createdTransfer;
-      },
-      {
-        isolationLevel: "Serializable",
-      }
-    );
-
-    return NextResponse.json({
-      success: true,
-      message: "SBL to SBD stock transfer created successfully.",
-      transfer,
+      return book;
     });
-  } catch (error) {
-    console.error("Stock transfer error:", error);
-
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Unable to create stock transfer.";
 
     return NextResponse.json(
-      { message },
-      { status: 400 }
+      {
+        success: true,
+        message: `${businessUnit} book added successfully.`,
+        book: {
+          ...result,
+          mrp:
+            result.mrp === null
+              ? null
+              : Number(result.mrp),
+          discountPercentage:
+            result.discountPercentage === null
+              ? null
+              : Number(result.discountPercentage),
+          sellingPrice: Number(sellingPrice),
+        },
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    console.error("Book creation error:", error);
+
+    return NextResponse.json(
+      {
+        message:
+          "Unable to add book. Check the details and whether the ISBN already exists in this business catalogue.",
+      },
+      { status: 500 }
     );
   }
 }

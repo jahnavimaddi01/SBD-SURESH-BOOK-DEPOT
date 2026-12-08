@@ -1,7 +1,8 @@
-
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/session";
+
+type StockLocation = "SBD" | "SBL";
 
 export async function POST(request: Request) {
   try {
@@ -15,11 +16,22 @@ export async function POST(request: Request) {
     }
 
     if (
+      user.role !== "OWNER" &&
+      user.role !== "PARTNER" &&
+      user.role !== "SBD_STAFF"
+    ) {
+      return NextResponse.json(
+        { message: "Access denied." },
+        { status: 403 }
+      );
+    }
+
+    if (
       user.role === "SBD_STAFF" &&
       !user.canManageSbdInventory
     ) {
       return NextResponse.json(
-        { message: "Access denied" },
+        { message: "Access denied." },
         { status: 403 }
       );
     }
@@ -27,22 +39,31 @@ export async function POST(request: Request) {
     const body = await request.json();
 
     const bookId =
-      typeof body.bookId === "string" ? body.bookId.trim() : "";
+      typeof body.bookId === "string"
+        ? body.bookId.trim()
+        : "";
 
     const location =
-      typeof body.location === "string" ? body.location : "";
+      typeof body.location === "string"
+        ? body.location.trim()
+        : "";
 
     const quantity = Number(body.quantity);
 
     const reason =
-      typeof body.reason === "string" ? body.reason.trim() : "";
+      typeof body.reason === "string"
+        ? body.reason.trim()
+        : "";
 
     if (
       !bookId ||
-      !["GODOWN", "SBD", "SBL"].includes(location)
+      !["SBD", "SBL"].includes(location)
     ) {
       return NextResponse.json(
-        { message: "Select a valid book and stock location." },
+        {
+          message:
+            "Select a valid book and choose SBD or SBL stock.",
+        },
         { status: 400 }
       );
     }
@@ -53,17 +74,17 @@ export async function POST(request: Request) {
       quantity > 100000
     ) {
       return NextResponse.json(
-        { message: "Enter a valid positive stock quantity." },
+        { message: "Enter a valid positive quantity." },
         { status: 400 }
       );
     }
 
     if (
       user.role === "PARTNER" &&
-      !["GODOWN", "SBL"].includes(location)
+      location !== "SBL"
     ) {
       return NextResponse.json(
-        { message: "Partner cannot modify SBD stock." },
+        { message: "Partner can only receive SBL stock." },
         { status: 403 }
       );
     }
@@ -73,16 +94,19 @@ export async function POST(request: Request) {
       location !== "SBD"
     ) {
       return NextResponse.json(
-        { message: "Staff can only modify SBD stock." },
+        { message: "Staff can only receive SBD stock." },
         { status: 403 }
       );
     }
+
+    const stockLocation = location as StockLocation;
 
     const book = await prisma.book.findUnique({
       where: { id: bookId },
       select: {
         id: true,
         status: true,
+        businessUnit: true,
       },
     });
 
@@ -93,44 +117,56 @@ export async function POST(request: Request) {
       );
     }
 
-    const result = await prisma.$transaction(async (tx) => {
-      const stock = await tx.stock.upsert({
-        where: {
-          bookId_location: {
+    if (book.businessUnit !== stockLocation) {
+      return NextResponse.json(
+        {
+          message:
+            `This book belongs to ${book.businessUnit}. It cannot be received into ${stockLocation} stock.`,
+        },
+        { status: 403 }
+      );
+    }
+
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const stock = await tx.stock.upsert({
+          where: {
+            bookId_location: {
+              bookId,
+              location: stockLocation,
+            },
+          },
+          create: {
             bookId,
-            location: location as "GODOWN" | "SBD" | "SBL",
+            location: stockLocation,
+            quantity,
           },
-        },
-        create: {
-          bookId,
-          location: location as "GODOWN" | "SBD" | "SBL",
-          quantity,
-        },
-        update: {
-          quantity: {
-            increment: quantity,
+          update: {
+            quantity: {
+              increment: quantity,
+            },
           },
-        },
-      });
+        });
 
-      await tx.stockMovement.create({
-        data: {
-          bookId,
-          movementType: "PURCHASE",
-          destination: location as "GODOWN" | "SBD" | "SBL",
-          quantity,
-          referenceType: "MANUAL_STOCK_RECEIPT",
-          reason: reason || "Manual stock receipt",
-          performedById: user.id,
-        },
-      });
+        await tx.stockMovement.create({
+          data: {
+            bookId,
+            movementType: "PURCHASE",
+            destination: stockLocation,
+            quantity,
+            referenceType: "MANUAL_STOCK_RECEIPT",
+            reason: reason || "Manual stock receipt",
+            performedById: user.id,
+          },
+        });
 
-      return stock;
-    });
+        return stock;
+      }
+    );
 
     return NextResponse.json({
       success: true,
-      message: "Stock received successfully.",
+      message: `${stockLocation} stock received successfully.`,
       stock: {
         quantity: result.quantity,
         location: result.location,

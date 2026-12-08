@@ -1,12 +1,11 @@
-
-import { SignJWT, jwtVerify } from "jose";
+﻿import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 
 export type SessionUser = {
   id: string;
   name: string;
   username: string;
-  role: "OWNER" | "PARTNER" | "SBD_STAFF";
+  role: "OWNER" | "PARTNER" | "SBD_STAFF" | "SBL_STAFF";
 
   canUseSbdPos: boolean;
   canVerifySbdPayments: boolean;

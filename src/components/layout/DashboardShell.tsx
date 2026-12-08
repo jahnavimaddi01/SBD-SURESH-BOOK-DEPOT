@@ -1,4 +1,4 @@
-
+﻿
 "use client";
 
 import { useState } from "react";
@@ -48,7 +48,9 @@ export function DashboardShell({
       ? "OWNER"
       : user.role === "PARTNER"
         ? "PARTNER"
-        : "SBD STAFF";
+        : user.role === "SBL_STAFF"
+          ? "SBL STAFF"
+          : "SBD STAFF";
 
   async function handleLogout() {
     if (loggingOut) return;
@@ -104,7 +106,7 @@ export function DashboardShell({
                 Suresh Book Depot
               </p>
               <p className="text-xs font-medium tracking-wide text-blue-300">
-                Since 1977 · SBD + SBL System
+                Since 1977 Â· SBD + SBL System
               </p>
             </div>
           </Link>
@@ -242,3 +244,4 @@ export function DashboardShell({
     </div>
   );
 }
+

@@ -2,22 +2,40 @@
 "use client";
 
 import { useState } from "react";
+import type { ChangeEvent, FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, BookPlus, ImagePlus, Loader2 } from "lucide-react";
+import {
+  ArrowLeft,
+  BookPlus,
+  ImagePlus,
+  Loader2,
+  Calculator,
+} from "lucide-react";
 import Link from "next/link";
+
+type BookForm = {
+  title: string;
+  author: string;
+  publisher: string;
+  edition: string;
+  isbn: string;
+  category: string;
+  mrp: string;
+  discountPercentage: string;
+};
 
 export default function AddBookPage() {
   const router = useRouter();
 
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<BookForm>({
     title: "",
     author: "",
     publisher: "",
     edition: "",
     isbn: "",
     category: "",
-    sbdSellingPrice: "",
-    sblWholesalePrice: "",
+    mrp: "",
+    discountPercentage: "0",
   });
 
   const [coverImage, setCoverImage] = useState("");
@@ -26,22 +44,103 @@ export default function AddBookPage() {
   const [success, setSuccess] = useState("");
 
   function updateField(
-    event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>
+    event: ChangeEvent<HTMLInputElement | HTMLSelectElement>
   ) {
-    setForm({ ...form, [event.target.name]: event.target.value });
+    const { name, value } = event.target;
+
+    setForm((current) => ({
+      ...current,
+      [name]: value,
+    }));
   }
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  const mrpValue = Number(form.mrp);
+  const discountValue = Number(form.discountPercentage);
+
+  const validMrp =
+    form.mrp.trim() !== "" &&
+    Number.isFinite(mrpValue) &&
+    mrpValue > 0 &&
+    mrpValue <= 100000000;
+
+  const validDiscount =
+    form.discountPercentage.trim() !== "" &&
+    Number.isFinite(discountValue) &&
+    discountValue >= 0 &&
+    discountValue <= 100;
+
+  const discountAmount =
+    validMrp && validDiscount
+      ? Math.round(
+          (mrpValue * discountValue / 100 + Number.EPSILON) * 100
+        ) / 100
+      : null;
+
+  const sbdSellingPrice =
+    validMrp && validDiscount
+      ? Math.round(
+          (
+            mrpValue -
+            (mrpValue * discountValue) / 100 +
+            Number.EPSILON
+          ) * 100
+        ) / 100
+      : null;
+
+  const validCalculatedPrice =
+    sbdSellingPrice !== null && sbdSellingPrice > 0;
+
+  function formatRupees(value: number) {
+    return new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: "INR",
+      maximumFractionDigits: 2,
+    }).format(value);
+  }
+
+  async function handleSubmit(
+    event: FormEvent<HTMLFormElement>
+  ) {
     event.preventDefault();
+
     setSaving(true);
     setError("");
     setSuccess("");
 
     try {
+      if (!validMrp) {
+        throw new Error("Enter a valid printed MRP.");
+      }
+
+      if (!validDiscount) {
+        throw new Error(
+          "Enter a discount percentage between 0 and 100."
+        );
+      }
+
+      if (!validCalculatedPrice) {
+        throw new Error(
+          "The calculated SBD selling price must be greater than zero."
+        );
+      }
+
       const response = await fetch("/api/books", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, coverImage }),
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          businessUnit: "SBD",
+          title: form.title,
+          author: form.author,
+          publisher: form.publisher,
+          edition: form.edition,
+          isbn: form.isbn,
+          category: form.category,
+          mrp: form.mrp,
+          discountPercentage: form.discountPercentage,
+          coverImage,
+        }),
       });
 
       const data = await response.json();
@@ -50,22 +149,28 @@ export default function AddBookPage() {
         throw new Error(data.message || "Unable to add book.");
       }
 
-      setSuccess("Book added successfully!");
+      setSuccess(
+        `SBD book added successfully! Selling price: ${formatRupees(
+          sbdSellingPrice
+        )}`
+      );
 
       setTimeout(() => {
         router.push("/inventory");
         router.refresh();
-      }, 700);
+      }, 1200);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Something went wrong."
+        err instanceof Error
+          ? err.message
+          : "Something went wrong."
       );
     } finally {
       setSaving(false);
     }
   }
 
-  async function handlePhoto(event: React.ChangeEvent<HTMLInputElement>) {
+  function handlePhoto(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
 
     if (!file) return;
@@ -85,7 +190,12 @@ export default function AddBookPage() {
     reader.onload = () => {
       if (typeof reader.result === "string") {
         setCoverImage(reader.result);
+        setError("");
       }
+    };
+
+    reader.onerror = () => {
+      setError("Unable to read the selected image.");
     };
 
     reader.readAsDataURL(file);
@@ -93,6 +203,9 @@ export default function AddBookPage() {
 
   const inputClass =
     "w-full rounded-lg border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-white outline-none focus:border-blue-500";
+
+  const labelClass =
+    "mb-2 block text-sm font-medium text-slate-300";
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -105,9 +218,17 @@ export default function AddBookPage() {
       </Link>
 
       <div>
-        <h1 className="text-2xl font-bold text-white">Add New Book</h1>
+        <div className="mb-2 inline-flex rounded-full border border-blue-700/60 bg-blue-950/40 px-3 py-1 text-xs font-semibold text-blue-300">
+          SBD RETAIL CATALOGUE
+        </div>
+
+        <h1 className="text-2xl font-bold text-white">
+          Add SBD Book
+        </h1>
+
         <p className="mt-1 text-sm text-slate-400">
-          Add one book to the shared catalogue and set separate business prices.
+          Add a book to Suresh Book Depot and calculate its retail
+          selling price using MRP and discount.
         </p>
       </div>
 
@@ -115,14 +236,14 @@ export default function AddBookPage() {
         onSubmit={handleSubmit}
         className="space-y-6 rounded-xl border border-slate-800 bg-slate-900 p-6"
       >
-        <div>
-          <h2 className="mb-4 font-semibold text-white">Book Information</h2>
+        <section>
+          <h2 className="mb-4 font-semibold text-white">
+            Book Information
+          </h2>
 
           <div className="grid gap-5 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <label className="mb-2 block text-sm text-slate-300">
-                Book Title *
-              </label>
+              <label className={labelClass}>Book Title *</label>
               <input
                 name="title"
                 value={form.title}
@@ -135,9 +256,7 @@ export default function AddBookPage() {
             </div>
 
             <div>
-              <label className="mb-2 block text-sm text-slate-300">
-                Author
-              </label>
+              <label className={labelClass}>Author</label>
               <input
                 name="author"
                 value={form.author}
@@ -148,9 +267,7 @@ export default function AddBookPage() {
             </div>
 
             <div>
-              <label className="mb-2 block text-sm text-slate-300">
-                Publisher
-              </label>
+              <label className={labelClass}>Publisher</label>
               <input
                 name="publisher"
                 value={form.publisher}
@@ -161,9 +278,7 @@ export default function AddBookPage() {
             </div>
 
             <div>
-              <label className="mb-2 block text-sm text-slate-300">
-                Edition
-              </label>
+              <label className={labelClass}>Edition</label>
               <input
                 name="edition"
                 value={form.edition}
@@ -174,22 +289,18 @@ export default function AddBookPage() {
             </div>
 
             <div>
-              <label className="mb-2 block text-sm text-slate-300">
-                ISBN
-              </label>
+              <label className={labelClass}>ISBN</label>
               <input
                 name="isbn"
                 value={form.isbn}
                 onChange={updateField}
-                placeholder="Enter ISBN (optional)"
+                placeholder="ISBN (optional)"
                 className={inputClass}
               />
             </div>
 
             <div className="sm:col-span-2">
-              <label className="mb-2 block text-sm text-slate-300">
-                Category *
-              </label>
+              <label className={labelClass}>Category *</label>
               <select
                 name="category"
                 value={form.category}
@@ -209,53 +320,109 @@ export default function AddBookPage() {
               </select>
             </div>
           </div>
-        </div>
+        </section>
 
-        <div className="border-t border-slate-800 pt-5">
-          <h2 className="mb-4 font-semibold text-white">Business Prices</h2>
+        <section className="border-t border-slate-800 pt-5">
+          <h2 className="mb-2 font-semibold text-white">
+            SBD Retail Pricing
+          </h2>
+
+          <p className="mb-5 text-sm text-slate-400">
+            Enter the printed MRP and the discount decided by the
+            owner. The final SBD selling price is calculated automatically.
+          </p>
 
           <div className="grid gap-5 sm:grid-cols-2">
             <div>
-              <label className="mb-2 block text-sm text-slate-300">
-                SBD Retail Selling Price (₹)
-              </label>
+              <label className={labelClass}>Printed MRP (₹) *</label>
               <input
-                name="sbdSellingPrice"
+                name="mrp"
                 type="number"
-                min="0"
+                min="0.01"
+                max="100000000"
                 step="0.01"
-                value={form.sbdSellingPrice}
+                value={form.mrp}
                 onChange={updateField}
-                placeholder="Enter SBD price"
+                required
+                placeholder="Example: 600"
                 className={inputClass}
               />
             </div>
 
             <div>
-              <label className="mb-2 block text-sm text-slate-300">
-                SBL Wholesale Base Price (₹)
+              <label className={labelClass}>
+                Discount Percentage (%) *
               </label>
               <input
-                name="sblWholesalePrice"
+                name="discountPercentage"
                 type="number"
                 min="0"
+                max="100"
                 step="0.01"
-                value={form.sblWholesalePrice}
+                value={form.discountPercentage}
                 onChange={updateField}
-                placeholder="Enter SBL base price"
+                required
                 className={inputClass}
               />
             </div>
           </div>
 
-          <p className="mt-3 text-xs text-slate-500">
-            SBL quantity-based wholesale tiers can be configured separately.
-            Leave a price blank if it has not been decided.
-          </p>
-        </div>
+          <div className="mt-5 rounded-xl border border-blue-800/70 bg-blue-950/30 p-5">
+            <div className="mb-4 flex items-center gap-2 text-blue-300">
+              <Calculator size={19} />
+              <h3 className="font-semibold">
+                Automatic Price Calculation
+              </h3>
+            </div>
 
-        <div className="border-t border-slate-800 pt-5">
-          <h2 className="mb-4 font-semibold text-white">Cover Photo</h2>
+            {validMrp && validDiscount ? (
+              <div className="space-y-3">
+                <div className="flex justify-between gap-3 text-sm">
+                  <span className="text-slate-400">Printed MRP</span>
+                  <span className="font-medium text-white">
+                    {formatRupees(mrpValue)}
+                  </span>
+                </div>
+
+                <div className="flex justify-between gap-3 text-sm">
+                  <span className="text-slate-400">
+                    Discount ({discountValue}%)
+                  </span>
+                  <span className="font-medium text-red-300">
+                    - {formatRupees(discountAmount ?? 0)}
+                  </span>
+                </div>
+
+                <div className="border-t border-blue-800/70 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="font-semibold text-white">
+                      Final SBD Selling Price
+                    </span>
+                    <span className="text-2xl font-bold text-green-400">
+                      {formatRupees(sbdSellingPrice ?? 0)}
+                    </span>
+                  </div>
+                </div>
+
+                {!validCalculatedPrice && (
+                  <p className="text-xs text-red-300">
+                    The final selling price must be greater than zero.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-sm text-slate-400">
+                Enter a valid MRP and discount to see the final SBD
+                selling price here.
+              </p>
+            )}
+          </div>
+        </section>
+
+        <section className="border-t border-slate-800 pt-5">
+          <h2 className="mb-4 font-semibold text-white">
+            Cover Photo
+          </h2>
 
           <div className="flex flex-wrap items-center gap-5">
             <div className="flex h-36 w-28 items-center justify-center overflow-hidden rounded-lg border border-dashed border-slate-600 bg-slate-950">
@@ -281,12 +448,13 @@ export default function AddBookPage() {
                   className="hidden"
                 />
               </label>
+
               <p className="mt-2 text-xs text-slate-500">
                 JPG, PNG or WebP. Maximum 5 MB.
               </p>
             </div>
           </div>
-        </div>
+        </section>
 
         {error && (
           <p className="rounded-lg border border-red-800 bg-red-950/40 p-3 text-sm text-red-300">
@@ -311,14 +479,14 @@ export default function AddBookPage() {
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {saving ? (
               <Loader2 className="animate-spin" size={17} />
             ) : (
               <BookPlus size={17} />
             )}
-            {saving ? "Saving..." : "Save Book"}
+            {saving ? "Saving..." : "Save SBD Book"}
           </button>
         </div>
       </form>

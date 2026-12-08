@@ -21,9 +21,13 @@ export async function POST(
       );
     }
 
-    if (user.role === "SBD_STAFF") {
+    // Receiving SBL → SBD stock affects both businesses.
+    // Only the owner can confirm physical receipt.
+    if (user.role !== "OWNER") {
       return NextResponse.json(
-        { message: "You cannot receive stock transfers." },
+        {
+          message: "Only the owner can receive SBL to SBD transfers.",
+        },
         { status: 403 }
       );
     }
@@ -32,7 +36,9 @@ export async function POST(
     const body = await request.json();
 
     const notes =
-      typeof body.notes === "string" ? body.notes.trim() : "";
+      typeof body.notes === "string"
+        ? body.notes.trim()
+        : "";
 
     if (!Array.isArray(body.items) || body.items.length === 0) {
       return NextResponse.json(
@@ -65,21 +71,27 @@ export async function POST(
       if (
         !transferItemId ||
         !Number.isSafeInteger(receivedQty) ||
-        receivedQty <= 0 ||
+        receivedQty < 0 ||
         receivedQty > 100000 ||
         !Number.isSafeInteger(discrepancyQty) ||
         discrepancyQty < 0 ||
-        discrepancyQty > 100000
+        discrepancyQty > 100000 ||
+        receivedQty + discrepancyQty <= 0
       ) {
         return NextResponse.json(
-          { message: "Enter valid received and discrepancy quantities." },
+          {
+            message:
+              "Enter valid received and discrepancy quantities. At least one must be greater than zero.",
+          },
           { status: 400 }
         );
       }
 
       if (quantities.has(transferItemId)) {
         return NextResponse.json(
-          { message: "Do not add the same transfer item twice." },
+          {
+            message: "Do not add the same transfer item twice.",
+          },
           { status: 400 }
         );
       }
@@ -103,21 +115,24 @@ export async function POST(
           throw new Error("Stock transfer not found.");
         }
 
+        // Only this business flow is permitted.
+        if (
+          transfer.source !== "SBL" ||
+          transfer.destination !== "SBD"
+        ) {
+          throw new Error(
+            "Only SBL to SBD stock transfers can be received here."
+          );
+        }
+
         if (transfer.status === "CANCELLED") {
           throw new Error("This transfer has been cancelled.");
         }
 
         if (transfer.status === "RECEIVED") {
-          throw new Error("This transfer is already fully received.");
-        }
-
-        // A partner can receive only transfers that do not involve SBD.
-        if (
-          user.role === "PARTNER" &&
-          (transfer.source === "SBD" ||
-            transfer.destination === "SBD")
-        ) {
-          throw new Error("Partner cannot access SBD transfers.");
+          throw new Error(
+            "This transfer is already fully received."
+          );
         }
 
         const transferItems = [];
@@ -136,18 +151,13 @@ export async function POST(
           const remaining =
             transferItem.sentQty - transferItem.receivedQty;
 
-          if (quantitiesForItem.receivedQty > remaining) {
-            throw new Error(
-              `Received quantity exceeds the remaining quantity for a book. Remaining: ${remaining}.`
-            );
-          }
-
           if (
-            quantitiesForItem.discrepancyQty >
-            remaining - quantitiesForItem.receivedQty
+            quantitiesForItem.receivedQty +
+              quantitiesForItem.discrepancyQty >
+            remaining
           ) {
             throw new Error(
-              "Discrepancy quantity cannot exceed the outstanding quantity."
+              `Received and discrepancy quantities exceed the remaining quantity. Remaining: ${remaining}.`
             );
           }
 
@@ -166,60 +176,66 @@ export async function POST(
         });
 
         for (const item of transferItems) {
-          const { transferItem, receivedQty, discrepancyQty } = item;
+          const {
+            transferItem,
+            receivedQty,
+            discrepancyQty,
+          } = item;
 
-          // Add only the physically received quantity.
-          await tx.stock.upsert({
-            where: {
-              bookId_location: {
+          // Add only books physically received.
+          // Never add discrepancy quantities to SBD stock.
+          if (receivedQty > 0) {
+            await tx.stock.upsert({
+              where: {
+                bookId_location: {
+                  bookId: transferItem.bookId,
+                  location: "SBD",
+                },
+              },
+              create: {
                 bookId: transferItem.bookId,
-                location: transfer.destination,
+                location: "SBD",
+                quantity: receivedQty,
               },
-            },
-            create: {
-              bookId: transferItem.bookId,
-              location: transfer.destination,
-              quantity: receivedQty,
-            },
-            update: {
-              quantity: {
-                increment: receivedQty,
+              update: {
+                quantity: {
+                  increment: receivedQty,
+                },
               },
-            },
-          });
+            });
 
-          // Update cumulative received quantity.
-          await tx.stockTransferItem.update({
-            where: {
-              id: transferItem.id,
-            },
-            data: {
-              receivedQty: {
-                increment: receivedQty,
+            await tx.stockMovement.create({
+              data: {
+                bookId: transferItem.bookId,
+                movementType: "TRANSFER",
+                destination: "SBD",
+                quantity: receivedQty,
+                referenceType: "STOCK_TRANSFER_RECEIPT",
+                referenceId: receipt.id,
+                reason: `Physical receipt for ${transfer.transferNumber}`,
+                performedById: user.id,
               },
-            },
-          });
+            });
 
+            await tx.stockTransferItem.update({
+              where: {
+                id: transferItem.id,
+              },
+              data: {
+                receivedQty: {
+                  increment: receivedQty,
+                },
+              },
+            });
+          }
+
+          // Record both physical quantity and discrepancy.
           await tx.stockTransferReceiptItem.create({
             data: {
               receiptId: receipt.id,
               transferItemId: transferItem.id,
               receivedQty,
               discrepancyQty,
-            },
-          });
-
-          // Record the physical receipt in the stock ledger.
-          await tx.stockMovement.create({
-            data: {
-              bookId: transferItem.bookId,
-              movementType: "TRANSFER",
-              destination: transfer.destination,
-              quantity: receivedQty,
-              referenceType: "STOCK_TRANSFER_RECEIPT",
-              referenceId: receipt.id,
-              reason: `Physical receipt for ${transfer.transferNumber}`,
-              performedById: user.id,
             },
           });
         }
@@ -275,12 +291,12 @@ export async function POST(
             actorId: user.id,
             actorName: user.name,
             actorRole: user.role,
-            businessUnit: transfer.destination,
+            businessUnit: "SBD",
             action: "UPDATE",
             entityType: "STOCK_TRANSFER",
             entityId: transfer.id,
             description:
-              `Transfer ${transfer.transferNumber}: physical stock receipt recorded.`,
+              `Transfer ${transfer.transferNumber}: SBL to SBD physical receipt recorded.`,
             afterData: {
               receiptId: receipt.id,
               status: newStatus,

@@ -1,0 +1,5 @@
+-- AlterTable
+ALTER TABLE `auditlog` MODIFY `actorRole` ENUM('OWNER', 'PARTNER', 'SBD_STAFF', 'SBL_STAFF') NULL;
+
+-- AlterTable
+ALTER TABLE `user` MODIFY `role` ENUM('OWNER', 'PARTNER', 'SBD_STAFF', 'SBL_STAFF') NOT NULL;

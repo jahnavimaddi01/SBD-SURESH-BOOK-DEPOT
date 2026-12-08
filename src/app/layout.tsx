@@ -1,5 +1,4 @@
-
-import type { Metadata } from "next";
+﻿import type { Metadata } from "next";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { getSession } from "@/lib/session";
 import "./globals.css";
@@ -9,6 +8,8 @@ export const metadata: Metadata = {
   description:
     "Suresh Book Depot and Suresh Book Links Smart Business Management System.",
 };
+
+export const instant = false;
 
 export default async function RootLayout({
   children,

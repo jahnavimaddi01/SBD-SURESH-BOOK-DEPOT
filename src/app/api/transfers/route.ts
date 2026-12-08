@@ -1,10 +1,10 @@
-
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/session";
 
-// GET: View stock transfer history
+// OWNER and PARTNER can view SBL -> SBD transfer activity.
+// Receipt records and SBD inventory are not included.
 export async function GET() {
   try {
     const user = await getSession();
@@ -16,45 +16,39 @@ export async function GET() {
       );
     }
 
-    if (user.role === "SBD_STAFF") {
+    if (user.role !== "OWNER" && user.role !== "PARTNER") {
       return NextResponse.json(
-        { message: "You cannot access stock transfers." },
+        { message: "You do not have permission to view these transfers." },
         { status: 403 }
       );
     }
 
-    const where =
-      user.role === "PARTNER"
-        ? {
-            OR: [
-              { source: "GODOWN" as const, destination: "SBL" as const },
-              { source: "SBL" as const, destination: "GODOWN" as const },
-            ],
-          }
-        : {};
-
     const transfers = await prisma.stockTransfer.findMany({
-      where,
+      where: {
+        source: "SBL",
+        destination: "SBD",
+      },
       orderBy: {
         createdAt: "desc",
       },
-      include: {
+      select: {
+        id: true,
+        transferNumber: true,
+        source: true,
+        destination: true,
+        status: true,
+        createdAt: true,
         items: {
-          include: {
+          select: {
+            id: true,
+            sentQty: true,
+            receivedQty: true,
             book: {
               select: {
                 id: true,
                 title: true,
               },
             },
-          },
-        },
-        receipts: {
-          include: {
-            items: true,
-          },
-          orderBy: {
-            receivedAt: "desc",
           },
         },
       },
@@ -74,7 +68,8 @@ export async function GET() {
   }
 }
 
-// POST: Create a stock transfer
+// OWNER and PARTNER can dispatch SBL stock to SBD.
+// Only OWNER can receive the physical stock into SBD.
 export async function POST(request: Request) {
   try {
     const user = await getSession();
@@ -86,64 +81,19 @@ export async function POST(request: Request) {
       );
     }
 
-    if (user.role === "SBD_STAFF") {
+    if (user.role !== "OWNER" && user.role !== "PARTNER") {
       return NextResponse.json(
-        {
-          message: "Only the owner or partner can create stock transfers.",
-        },
+        { message: "You do not have permission to create this transfer." },
         { status: 403 }
       );
     }
 
     const body = await request.json();
 
-    const source = body.source;
-    const destination = body.destination;
     const notes =
       typeof body.notes === "string" ? body.notes.trim() : "";
 
     const items = body.items;
-
-    if (
-      !["GODOWN", "SBD", "SBL"].includes(source) ||
-      !["GODOWN", "SBD", "SBL"].includes(destination)
-    ) {
-      return NextResponse.json(
-        { message: "Select valid source and destination locations." },
-        { status: 400 }
-      );
-    }
-
-    if (source === destination) {
-      return NextResponse.json(
-        { message: "Source and destination cannot be the same." },
-        { status: 400 }
-      );
-    }
-
-    // All transfers must pass through the common godown.
-    if (source !== "GODOWN" && destination !== "GODOWN") {
-      return NextResponse.json(
-        {
-          message:
-            "SBD and SBL transfers must go through the common godown.",
-        },
-        { status: 400 }
-      );
-    }
-
-    // Partner can manage only GODOWN and SBL.
-    if (
-      user.role === "PARTNER" &&
-      ![source, destination].every(
-        (location) => location === "GODOWN" || location === "SBL"
-      )
-    ) {
-      return NextResponse.json(
-        { message: "Partner cannot access SBD stock transfers." },
-        { status: 403 }
-      );
-    }
 
     if (!Array.isArray(items) || items.length === 0) {
       return NextResponse.json(
@@ -154,9 +104,7 @@ export async function POST(request: Request) {
 
     if (items.length > 100) {
       return NextResponse.json(
-        {
-          message: "A transfer can contain at most 100 book entries.",
-        },
+        { message: "A transfer can contain at most 100 book entries." },
         { status: 400 }
       );
     }
@@ -199,7 +147,10 @@ export async function POST(request: Request) {
 
     const transfer = await prisma.$transaction(
       async (tx) => {
-        const transferItems = [];
+        const transferItems: Array<{
+          bookId: string;
+          sentQty: number;
+        }> = [];
 
         for (const [bookId, quantity] of quantities.entries()) {
           const book = await tx.book.findUnique({
@@ -207,12 +158,17 @@ export async function POST(request: Request) {
             select: {
               id: true,
               status: true,
+              businessUnit: true,
             },
           });
 
-          if (!book || book.status !== "ACTIVE") {
+          if (
+            !book ||
+            book.status !== "ACTIVE" ||
+            book.businessUnit !== "SBL"
+          ) {
             throw new Error(
-              "One or more selected books are unavailable."
+              "Only active SBL catalogue books can be transferred."
             );
           }
 
@@ -220,14 +176,14 @@ export async function POST(request: Request) {
             where: {
               bookId_location: {
                 bookId,
-                location: source,
+                location: "SBL",
               },
             },
           });
 
           if (!stock) {
             throw new Error(
-              "A selected book has no stock at the source."
+              "A selected book has no stock in SBL."
             );
           }
 
@@ -238,7 +194,7 @@ export async function POST(request: Request) {
 
           if (available < quantity) {
             throw new Error(
-              `Insufficient available stock. Available: ${Math.max(
+              `Insufficient SBL stock. Available: ${Math.max(
                 available,
                 0
               )}. Requested: ${quantity}.`
@@ -249,7 +205,7 @@ export async function POST(request: Request) {
             where: {
               bookId_location: {
                 bookId,
-                location: source,
+                location: "SBL",
               },
             },
             data: {
@@ -276,8 +232,8 @@ export async function POST(request: Request) {
         const createdTransfer = await tx.stockTransfer.create({
           data: {
             transferNumber,
-            source,
-            destination,
+            source: "SBL",
+            destination: "SBD",
             status: "IN_TRANSIT",
             createdById: user.id,
             notes,
@@ -286,7 +242,16 @@ export async function POST(request: Request) {
             },
           },
           include: {
-            items: true,
+            items: {
+              include: {
+                book: {
+                  select: {
+                    id: true,
+                    title: true,
+                  },
+                },
+              },
+            },
           },
         });
 
@@ -295,8 +260,8 @@ export async function POST(request: Request) {
             data: {
               bookId: item.bookId,
               movementType: "TRANSFER",
-              source,
-              destination,
+              source: "SBL",
+              destination: "SBD",
               quantity: item.sentQty,
               referenceType: "STOCK_TRANSFER",
               referenceId: createdTransfer.id,
@@ -315,7 +280,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       success: true,
-      message: "Stock transfer created successfully.",
+      message: "SBL to SBD transfer created successfully.",
       transfer,
     });
   } catch (error) {

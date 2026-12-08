@@ -1,4 +1,4 @@
-
+﻿
 import { NextRequest, NextResponse } from "next/server";
 import { jwtVerify } from "jose";
 
@@ -33,13 +33,16 @@ function forbiddenResponse(request: NextRequest, message: string) {
       { status: 403 }
     );
   }
-  return NextResponse.redirect(new URL("/", request.url));
+  return NextResponse.redirect(new URL("/corrections", request.url));
+}
+
+function matchesRoute(pathname: string, route: string) {
+  return pathname === route || pathname.startsWith(route + "/");
 }
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Public customer parcel tracking: no login required.
   if (
     pathname === "/track" ||
     pathname.startsWith("/api/track/")
@@ -87,11 +90,40 @@ export async function proxy(request: NextRequest) {
       return unauthenticatedResponse(request);
     }
 
-    const ownerOnlyRoutes = ["/analytics", "/ai-insights", "/settings"];
+    if (user.role === "SBL_STAFF") {
+      if (pathname === "/") {
+        return NextResponse.redirect(
+          new URL("/corrections", request.url)
+        );
+      }
+
+      const allowed = ["/corrections", "/api/audit"];
+
+      if (!allowed.some((route) => matchesRoute(pathname, route))) {
+        if (isApiRequest(pathname)) {
+          return forbiddenResponse(
+            request,
+            "SBL staff do not have permission to access this operation."
+          );
+        }
+
+        return NextResponse.redirect(
+          new URL("/corrections", request.url)
+        );
+      }
+
+      return NextResponse.next();
+    }
+
+    const ownerOnlyRoutes = [
+      "/analytics",
+      "/ai-insights",
+      "/settings",
+    ];
 
     if (
       user.role !== "OWNER" &&
-      ownerOnlyRoutes.some((route) => pathname.startsWith(route))
+      ownerOnlyRoutes.some((route) => matchesRoute(pathname, route))
     ) {
       return forbiddenResponse(
         request,
@@ -100,9 +132,33 @@ export async function proxy(request: NextRequest) {
     }
 
     if (user.role === "PARTNER") {
-      const allowed = ["/godown", "/sbl"];
+      if (
+        pathname === "/godown/receive" ||
+        pathname.startsWith("/godown/receive/") ||
+        pathname === "/godown/transfers/receive" ||
+        pathname.startsWith("/godown/transfers/receive/") ||
+        /^\/api\/transfers\/[^/]+\/receive\/?$/.test(pathname)
+      ) {
+        return forbiddenResponse(
+          request,
+          "Only the owner can record physical receipt into SBD."
+        );
+      }
 
-      if (!allowed.some((route) => pathname.startsWith(route))) {
+      const allowed = [
+        "/godown",
+        "/sbl",
+        "/corrections",
+        "/api/audit",
+        "/api/books",
+        "/api/transfers",
+        "/api/sbl/orders",
+        "/inventory/receive",
+        "/api/me",
+        "/api/stock/receive",
+      ];
+
+      if (!allowed.some((route) => matchesRoute(pathname, route))) {
         return forbiddenResponse(
           request,
           "You do not have permission to access this section."
@@ -120,7 +176,7 @@ export async function proxy(request: NextRequest) {
       ];
 
       const restricted = permissions.find((item) =>
-        pathname.startsWith(item.route)
+        matchesRoute(pathname, item.route)
       );
 
       if (restricted && !restricted.allowed) {
@@ -132,7 +188,7 @@ export async function proxy(request: NextRequest) {
 
       if (
         ["/analytics", "/ai-insights", "/settings", "/customers"].some(
-          (route) => pathname.startsWith(route)
+          (route) => matchesRoute(pathname, route)
         )
       ) {
         return forbiddenResponse(

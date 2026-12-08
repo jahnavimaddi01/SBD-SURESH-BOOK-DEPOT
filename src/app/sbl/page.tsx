@@ -1,4 +1,4 @@
-
+﻿
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -286,7 +286,7 @@ export default function SblDashboardPage() {
               <ArrowDownToLine size={23} />
             </div>
             <span className="text-sm text-blue-400 group-hover:text-blue-300">
-              Open Godown →
+              Open Godown â†’
             </span>
           </div>
 
@@ -299,7 +299,7 @@ export default function SblDashboardPage() {
         </Link>
 
         <Link
-          href="/godown/receive"
+          href="/inventory/receive"
           className="group rounded-xl border border-slate-800 bg-slate-900 p-5 transition hover:border-blue-500"
         >
           <div className="flex items-center justify-between">
@@ -307,15 +307,15 @@ export default function SblDashboardPage() {
               <ArrowUpFromLine size={23} />
             </div>
             <span className="text-sm text-blue-400 group-hover:text-blue-300">
-              Receive Stock →
+              Receive Stock â†’
             </span>
           </div>
 
           <h3 className="mt-4 font-semibold text-white">
-            Physical Stock Receiving
+            Receive New SBL Stock
           </h3>
           <p className="mt-1 text-sm text-slate-400">
-            Record books physically received and track remaining quantities.
+            Record newly purchased books received into SBL godown stock.
           </p>
         </Link>
       </div>
@@ -385,7 +385,7 @@ export default function SblDashboardPage() {
                       </td>
 
                       <td className="px-5 py-4 text-slate-400">
-                        {book.author || "—"}
+                        {book.author || "â€”"}
                       </td>
 
                       <td className="px-5 py-4 font-semibold text-white">
@@ -450,7 +450,7 @@ export default function SblDashboardPage() {
                 </div>
 
                 <p className="mt-2 text-sm text-slate-400">
-                  {transfer.source} → {transfer.destination}
+                  {transfer.source} â†’ {transfer.destination}
                 </p>
 
                 <div className="mt-3 space-y-2">
@@ -503,3 +503,4 @@ function StatCard({
     </div>
   );
 }
+

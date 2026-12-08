@@ -23,9 +23,12 @@ export async function POST(
       );
     }
 
-    if (user.role === "SBD_STAFF") {
+    if (
+      user.role === "SBD_STAFF" ||
+      user.role === "SBL_STAFF"
+    ) {
       return NextResponse.json(
-        { message: "You cannot dispatch SBL parcels." },
+        { message: "You do not have permission to dispatch SBL parcels." },
         { status: 403 }
       );
     }
@@ -134,6 +137,7 @@ export async function POST(
           throw new Error("Order stock reservation not found.");
         }
 
+        // Deduct stock only when this parcel is dispatched.
         for (const item of parcel.items) {
           const reservationItem =
             reservation.items.find(
@@ -208,44 +212,58 @@ export async function POST(
           });
         }
 
+        // Update the current parcel.
         const updatedParcel = await tx.orderParcel.update({
           where: {
             id: parcel.id,
           },
           data: {
             status: "DISPATCHED",
-            trackingNumber:
-              trackingNumber || null,
-            carrierName:
-              carrierName || null,
+            trackingNumber: trackingNumber || null,
+            carrierName: carrierName || null,
             estimatedDelivery,
             dispatchedById: user.id,
             dispatchedAt: new Date(),
           },
         });
 
-        const allParcels = order.parcels;
+        // IMPORTANT:
+        // Count previously dispatched parcels, excluding the
+        // current parcel. Then add the current parcel exactly once.
+        const alreadyDispatchedStatuses = [
+          "DISPATCHED",
+          "IN_TRANSIT",
+          "OUT_FOR_DELIVERY",
+          "DELIVERED",
+          "DELIVERY_FAILED",
+        ];
 
         const allOrderItemsDispatched =
           order.items.every((orderItem) => {
-            const dispatchedQuantity = allParcels.reduce(
-              (total, existingParcel) => {
-                return (
-                  total +
-                  existingParcel.items
-                    .filter(
-                      (parcelItem) =>
-                        parcelItem.orderItemId === orderItem.id
+            const previouslyDispatchedQuantity =
+              order.parcels
+                .filter(
+                  (existingParcel) =>
+                    existingParcel.id !== parcel.id &&
+                    alreadyDispatchedStatuses.includes(
+                      existingParcel.status
                     )
-                    .reduce(
-                      (sum, parcelItem) =>
-                        sum + parcelItem.quantity,
-                      0
-                    )
-                );
-              },
-              0
-            );
+                )
+                .reduce((total, existingParcel) => {
+                  return (
+                    total +
+                    existingParcel.items
+                      .filter(
+                        (parcelItem) =>
+                          parcelItem.orderItemId === orderItem.id
+                      )
+                      .reduce(
+                        (sum, parcelItem) =>
+                          sum + parcelItem.quantity,
+                        0
+                      )
+                  );
+                }, 0);
 
             const currentParcelQuantity =
               parcel.items
@@ -260,7 +278,7 @@ export async function POST(
                 );
 
             return (
-              dispatchedQuantity +
+              previouslyDispatchedQuantity +
                 currentParcelQuantity >=
               orderItem.quantity
             );
@@ -279,6 +297,7 @@ export async function POST(
           },
         });
 
+        // Record the dispatch in the SBL audit log.
         await tx.auditLog.create({
           data: {
             actorId: user.id,

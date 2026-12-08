@@ -6,10 +6,8 @@ import {
   Warehouse,
   RefreshCw,
   ArrowRightLeft,
-  PackageCheck,
   Search,
   Clock,
-  CheckCircle2,
   Truck,
 } from "lucide-react";
 
@@ -52,8 +50,6 @@ export default function GodownPage() {
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [source, setSource] = useState("GODOWN");
-  const [destination, setDestination] = useState("SBD");
   const [selectedBook, setSelectedBook] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [items, setItems] = useState<
@@ -66,6 +62,8 @@ export default function GodownPage() {
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setError("");
+
     try {
       const [bookResponse, transferResponse] = await Promise.all([
         fetch("/api/books"),
@@ -102,12 +100,16 @@ export default function GodownPage() {
 
   const availableBooks = books.filter((book) => {
     const stock = book.stock.find(
-      (entry) => entry.location === source
+      (entry) => entry.location === "SBL"
     );
+
     return (
       stock &&
       stock.availableQty > 0 &&
-      book.title.toLowerCase().includes(search.toLowerCase())
+      (
+        book.title.toLowerCase().includes(search.toLowerCase()) ||
+        (book.author || "").toLowerCase().includes(search.toLowerCase())
+      )
     );
   });
 
@@ -129,7 +131,7 @@ export default function GodownPage() {
     }
 
     const stock = book.stock.find(
-      (entry) => entry.location === source
+      (entry) => entry.location === "SBL"
     );
 
     const alreadyAdded = items
@@ -137,7 +139,11 @@ export default function GodownPage() {
       .reduce((sum, item) => sum + item.quantity, 0);
 
     if (!stock || alreadyAdded + qty > stock.availableQty) {
-      setError("Quantity exceeds available stock.");
+      setError(
+        `Quantity exceeds available SBL stock. Available: ${
+          stock?.availableQty || 0
+        }.`
+      );
       return;
     }
 
@@ -156,7 +162,11 @@ export default function GodownPage() {
     } else {
       setItems([
         ...items,
-        { bookId: book.id, title: book.title, quantity: qty },
+        {
+          bookId: book.id,
+          title: book.title,
+          quantity: qty,
+        },
       ]);
     }
 
@@ -179,10 +189,12 @@ export default function GodownPage() {
     try {
       const response = await fetch("/api/transfers", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({
-          source,
-          destination,
+          source: "SBL",
+          destination: "SBD",
           notes,
           items: items.map((item) => ({
             bookId: item.bookId,
@@ -200,6 +212,7 @@ export default function GodownPage() {
       setMessage(
         `Transfer ${data.transfer.transferNumber} created successfully.`
       );
+
       setItems([]);
       setNotes("");
       await loadData();
@@ -212,10 +225,11 @@ export default function GodownPage() {
     }
   };
 
-  const godownStock = books.reduce((total, book) => {
+  const sblStock = books.reduce((total, book) => {
     const stock = book.stock.find(
-      (entry) => entry.location === "GODOWN"
+      (entry) => entry.location === "SBL"
     );
+
     return total + (stock?.quantity || 0);
   }, 0);
 
@@ -234,14 +248,15 @@ export default function GodownPage() {
         <div>
           <div className="flex items-center gap-2 text-sm text-blue-400">
             <Warehouse size={17} />
-            Shared warehouse
+            SBL Godown
           </div>
+
           <h1 className="mt-1 text-2xl font-bold text-white">
-            Godown Management
+            SBL Godown Management
           </h1>
+
           <p className="mt-1 text-sm text-slate-400">
-            Manage shared stock and transfers between the godown,
-            SBD and SBL.
+            Manage SBL inventory and transfer books to Suresh Book Depot.
           </p>
         </div>
 
@@ -270,14 +285,16 @@ export default function GodownPage() {
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
           <div className="flex items-center justify-between">
-            <p className="text-sm text-slate-400">Total Godown Stock</p>
+            <p className="text-sm text-slate-400">Total SBL Godown Stock</p>
             <Warehouse className="text-blue-400" />
           </div>
+
           <p className="mt-3 text-3xl font-bold text-white">
-            {godownStock.toLocaleString("en-IN")}
+            {sblStock.toLocaleString("en-IN")}
           </p>
+
           <p className="mt-1 text-xs text-slate-500">
-            Physical units currently recorded
+            Physical units recorded in SBL inventory
           </p>
         </div>
 
@@ -286,9 +303,11 @@ export default function GodownPage() {
             <p className="text-sm text-slate-400">Pending Transfers</p>
             <Truck className="text-orange-400" />
           </div>
+
           <p className="mt-3 text-3xl font-bold text-white">
             {pendingCount}
           </p>
+
           <p className="mt-1 text-xs text-slate-500">
             In transit or partially received
           </p>
@@ -299,7 +318,7 @@ export default function GodownPage() {
         <div className="mb-5 flex items-center gap-2">
           <ArrowRightLeft className="text-blue-400" />
           <h2 className="text-lg font-semibold text-white">
-            Create Stock Transfer
+            Create SBL to SBD Transfer
           </h2>
         </div>
 
@@ -308,36 +327,18 @@ export default function GodownPage() {
             <label className="mb-2 block text-sm text-slate-400">
               Transfer From
             </label>
-            <select
-              value={source}
-              onChange={(event) => {
-                setSource(event.target.value);
-                setItems([]);
-                setSelectedBook("");
-              }}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 text-white"
-            >
-              <option value="GODOWN">Common Godown</option>
-              <option value="SBD">Suresh Book Depot (SBD)</option>
-              <option value="SBL">Suresh Book Links (SBL)</option>
-            </select>
+            <div className="rounded-lg border border-slate-700 bg-slate-950 p-3 text-white">
+              SBL — Suresh Book Links (Godown)
+            </div>
           </div>
 
           <div>
             <label className="mb-2 block text-sm text-slate-400">
               Transfer To
             </label>
-            <select
-              value={destination}
-              onChange={(event) =>
-                setDestination(event.target.value)
-              }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 text-white"
-            >
-              <option value="GODOWN">Common Godown</option>
-              <option value="SBD">Suresh Book Depot (SBD)</option>
-              <option value="SBL">Suresh Book Links (SBL)</option>
-            </select>
+            <div className="rounded-lg border border-slate-700 bg-slate-950 p-3 text-white">
+              SBD — Suresh Book Depot
+            </div>
           </div>
         </div>
 
@@ -346,24 +347,29 @@ export default function GodownPage() {
             <label className="mb-2 block text-sm text-slate-400">
               Search and select book
             </label>
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search book title..."
-              className="mb-2 w-full rounded-lg border border-slate-700 bg-slate-950 p-3 text-white"
-            />
+
+            <div className="mb-2 flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3">
+              <Search size={17} className="text-slate-400" />
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search book title or author..."
+                className="w-full bg-transparent p-3 text-white outline-none"
+              />
+            </div>
+
             <select
               value={selectedBook}
-              onChange={(event) =>
-                setSelectedBook(event.target.value)
-              }
+              onChange={(event) => setSelectedBook(event.target.value)}
               className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 text-white"
             >
               <option value="">Select a book</option>
+
               {availableBooks.map((book) => {
                 const stock = book.stock.find(
-                  (entry) => entry.location === source
+                  (entry) => entry.location === "SBL"
                 );
+
                 return (
                   <option key={book.id} value={book.id}>
                     {book.title} — Available: {stock?.availableQty || 0}
@@ -371,15 +377,23 @@ export default function GodownPage() {
                 );
               })}
             </select>
+
+            {availableBooks.length === 0 && (
+              <p className="mt-2 text-xs text-slate-500">
+                No books with available SBL stock found.
+              </p>
+            )}
           </div>
 
           <div>
             <label className="mb-2 block text-sm text-slate-400">
               Quantity
             </label>
+
             <input
               type="number"
               min="1"
+              step="1"
               value={quantity}
               onChange={(event) => setQuantity(event.target.value)}
               className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 text-white"
@@ -388,6 +402,7 @@ export default function GodownPage() {
 
           <div className="flex items-end">
             <button
+              type="button"
               onClick={addItem}
               className="w-full rounded-lg bg-blue-600 px-5 py-3 font-medium text-white hover:bg-blue-500"
             >
@@ -406,6 +421,7 @@ export default function GodownPage() {
                   <th className="py-3">Action</th>
                 </tr>
               </thead>
+
               <tbody>
                 {items.map((item) => (
                   <tr
@@ -416,11 +432,11 @@ export default function GodownPage() {
                     <td className="py-3">{item.quantity}</td>
                     <td className="py-3">
                       <button
+                        type="button"
                         onClick={() =>
                           setItems(
                             items.filter(
-                              (entry) =>
-                                entry.bookId !== item.bookId
+                              (entry) => entry.bookId !== item.bookId
                             )
                           )
                         }
@@ -440,6 +456,7 @@ export default function GodownPage() {
           <label className="mb-2 block text-sm text-slate-400">
             Notes (optional)
           </label>
+
           <textarea
             value={notes}
             onChange={(event) => setNotes(event.target.value)}
@@ -450,12 +467,18 @@ export default function GodownPage() {
         </div>
 
         <button
+          type="button"
           onClick={createTransfer}
           disabled={busy || items.length === 0}
           className="mt-4 rounded-lg bg-blue-600 px-6 py-3 font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {busy ? "Creating..." : "Create Transfer"}
+          {busy ? "Creating..." : "Create SBL → SBD Transfer"}
         </button>
+
+        <p className="mt-3 text-xs text-slate-500">
+          SBL stock is deducted when the transfer is created. SBD stock
+          increases only after the owner records the physical receipt.
+        </p>
       </section>
 
       <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
@@ -486,8 +509,9 @@ export default function GodownPage() {
                     <p className="font-semibold text-white">
                       {transfer.transferNumber}
                     </p>
+
                     <p className="mt-1 text-sm text-slate-400">
-                      {transfer.source} → {transfer.destination}
+                      SBL → SBD
                     </p>
                   </div>
 
@@ -514,9 +538,7 @@ export default function GodownPage() {
                   <span>
                     {new Date(transfer.createdAt).toLocaleString("en-IN")}
                   </span>
-                  <span>
-                    {transfer.items.length} book(s)
-                  </span>
+                  <span>{transfer.items.length} book(s)</span>
                 </div>
               </div>
             ))}
